@@ -223,6 +223,13 @@
 
       <hr style="border:none;border-top:1px solid var(--border);margin:16px 0;" />
 
+      <div class="section-title">ゲームモード</div>
+      <div class="row" style="gap:8px;">
+        <button type="button" id="modeNormalBtn" class="full">通常人狼</button>
+        <button type="button" id="modeOnenightBtn" class="secondary full">ワンナイト人狼</button>
+      </div>
+      <p class="muted" id="modeNote">通常人狼：昼と夜を繰り返して人狼を全員処刑したら村人陣営の勝ち。</p>
+
       <div class="section-title">役職配分（村人も含め手動で＋／−）</div>
       <div class="role-list" id="roleGrid"></div>
 
@@ -314,7 +321,7 @@
 
     const ROLE_ORDER = [
       "wolf_kill", "wolf_nokill", "traitor", "fanatic", "black_cat",
-      "seer", "knight", "mason", "cat", "fox", "teruteru", "reaper", "cupid", "villager"
+      "seer", "knight", "mason", "cat", "fox", "teruteru", "reaper", "cupid", "thief", "villager"
     ];
 
     const ROLE_META = {
@@ -332,6 +339,7 @@
       teruteru:    { label: "てるてる",         team: "teru",    wolfTeam: false, isWolfRole: false, desc: "第3陣営。昼の投票で処刑されると単独勝利。" },
       reaper:      { label: "死神",             team: "reaper",  wolfTeam: false, isWolfRole: false, desc: "第3陣営。2日目以降に1回だけ相手の役職と陣営を奪う。村人陣営と1対1で単独勝利。" },
       cupid:       { label: "キューピット",     team: "cupid",   wolfTeam: false, isWolfRole: false, desc: "第3陣営。2日目夜に2人を恋人にします。" },
+      thief:       { label: "怪盗",             team: "village", wolfTeam: false, isWolfRole: false, desc: "ワンナイト専用。夜に1人と役職を交換できます（交換しないことも可）。交換したら新しい役職の陣営になります。" },
       villager:    { label: "村人",             team: "village", wolfTeam: false, isWolfRole: false, desc: "村人陣営。能力はありません。" }
     };
 
@@ -339,9 +347,12 @@
       players: [],
       roleCounts: {
         wolf_kill: 1, wolf_nokill: 0, traitor: 0, fanatic: 0, black_cat: 0,
-        seer: 1, knight: 0, mason: 0, cat: 0, fox: 0, teruteru: 0, reaper: 0, cupid: 0, villager: 2
+        seer: 1, knight: 0, mason: 0, cat: 0, fox: 0, teruteru: 0, reaper: 0, cupid: 0, thief: 0, villager: 2
       },
       discussionSec: 120,
+      mode: "normal",
+      centerRoles: [],
+      originalRoles: {},
       roleAdjusted: false,
       lovers: [],
       day: 1,
@@ -481,7 +492,7 @@
         const meta = ROLE_META[roleKey];
         const count = state.roleCounts[roleKey] || 0;
         return `
-          <div class="role-box">
+          <div class="role-box" data-role-row="${roleKey}">
             <span>${escapeHtml(meta.label)}</span>
             <div class="stepper">
               <button type="button" class="step-btn" data-role="${roleKey}" data-delta="-1" aria-label="${escapeHtml(meta.label)}を減らす">−</button>
@@ -540,20 +551,30 @@
         </div>
       `).join("");
 
+      const ONENIGHT_ROLES = ["wolf_nokill","traitor","seer","teruteru","thief","villager"];
       ROLE_ORDER.forEach((k) => {
         const el = $("count_" + k);
         if (el) el.textContent = String(state.roleCounts[k] || 0);
+        const row = document.querySelector(`[data-role-row="${k}"]`);
+        if (row) row.classList.toggle("hidden", state.mode === "onenight" ? !ONENIGHT_ROLES.includes(k) : k === "thief");
       });
 
       const n = state.players.length;
       const total = getTotalRoleCount();
-      const diff = total - n;
+      const centerCount = state.mode === "onenight" ? 2 : 0;
+      const diff = total - (n + centerCount);
+      const minPlayers = state.mode === "onenight" ? 3 : 4;
+      $("modeNormalBtn").className = state.mode === "normal" ? "full" : "secondary full";
+      $("modeOnenightBtn").className = state.mode === "onenight" ? "full" : "secondary full";
+      $("modeNote").textContent = state.mode === "onenight"
+        ? "ワンナイト人狼：役職はプレイヤー人数＋2枚（余り2枚は中央カード）。一晩だけ行動して、議論→投票1回で決着。人狼を処刑できたら村人陣営、人狼が中央カードだけなら「誰も処刑しない」が正解。"
+        : "通常人狼：昼と夜を繰り返して人狼を全員処刑したら村人陣営の勝ち。";
       const wolfRoleTotal = (state.roleCounts.wolf_kill || 0) + (state.roleCounts.wolf_nokill || 0);
 
       let statusHtml = "";
       let valid = true;
-      if (n < 4) {
-        statusHtml = `<span class="warn-text">あと ${4 - n} 人追加してください（4人以上必須）。</span>`;
+      if (n < minPlayers) {
+        statusHtml = `<span class="warn-text">あと ${minPlayers - n} 人追加してください（${minPlayers}人以上必須）。</span>`;
         valid = false;
       } else if (diff !== 0) {
         const msg = diff > 0
@@ -572,9 +593,21 @@
       }
 
       $("roleSummaryText").innerHTML =
-        `プレイヤー: <strong>${n}</strong>人 / 役職合計: <strong>${total}</strong>人` + statusHtml;
+        `プレイヤー: <strong>${n}</strong>人 / 役職合計: <strong>${total}</strong>人${centerCount ? `（中央カード${centerCount}枚込み）` : ""}` + statusHtml;
       $("startGameBtn").disabled = !valid;
     }
+
+    $("modeNormalBtn").addEventListener("click", () => { state.mode = "normal"; state.roleCounts.thief = 0; ROLE_META.wolf_nokill.label = "人狼（キル無し）"; ROLE_META.wolf_nokill.desc = "人狼陣営。キル有り人狼が倒れるとキル能力が移譲されます。"; renderRoleGrid(); renderSetup(); });
+    $("modeOnenightBtn").addEventListener("click", () => {
+      state.mode = "onenight";
+      state.roleCounts.wolf_nokill = (state.roleCounts.wolf_nokill || 0) + (state.roleCounts.wolf_kill || 0);
+      state.roleCounts.wolf_kill = 0;
+      ROLE_META.wolf_nokill.label = "人狼"; ROLE_META.wolf_nokill.desc = "人狼陣営。仲間と裏切り者を確認できます。処刑されると村人陣営の勝ち。";
+      renderRoleGrid();
+      const keep = ["wolf_nokill","traitor","seer","teruteru","thief","villager"];
+      ROLE_ORDER.forEach((k) => { if (!keep.includes(k)) state.roleCounts[k] = 0; });
+      renderSetup();
+    });
 
     $("setupPlayerList").addEventListener("click", (e) => {
       const btn = e.target.closest("[data-remove]");
@@ -612,6 +645,9 @@
         p.reaperUsed = false;
         p.hasKill = role === "wolf_kill";
       });
+      state.centerRoles = shuffled.slice(state.players.length);
+      state.originalRoles = {};
+      state.players.forEach((p) => { state.originalRoles[p.id] = p.role; });
       state.lovers = [];
       state.immoralTargetId = null;
       state.day1DoneIds = [];
@@ -621,7 +657,7 @@
       assignRoles();
       state.day = 1;
       state.logs = [];
-      addLog("ゲームが開始されました。");
+      addLog(state.mode === "onenight" ? "ワンナイト人狼が開始されました。" : "ゲームが開始されました。");
       startDay1RevealAndSkill();
     });
 
@@ -636,6 +672,10 @@
     }
 
     function canUseDay1Skill(player) {
+      if (state.mode === "onenight") {
+        const r = state.originalRoles[player.id] || player.role;
+        return ["wolf_kill","wolf_nokill","traitor","seer","mason","fanatic","fox","reaper","cupid","thief"].includes(r);
+      }
       const m = ROLE_META[player.role];
       return m.wolfTeam || player.role === "fanatic" || player.role === "mason" || player.role === "fox";
     }
@@ -643,8 +683,8 @@
     function renderDay1Turn() {
       clearCooldown();
       const p = state.players[state.revealIndex];
-      updateBadge(`1日目 (${state.revealIndex + 1}/${state.players.length})`);
-      $("revealHeading").textContent = `${p.name} さんの役職確認・初日行動`;
+      updateBadge(state.mode === "onenight" ? `ワンナイト 夜 (${state.revealIndex + 1}/${state.players.length})` : `1日目 (${state.revealIndex + 1}/${state.players.length})`);
+      $("revealHeading").textContent = state.mode === "onenight" ? `${p.name} さんの役職確認・夜行動` : `${p.name} さんの役職確認・初日行動`;
       $("day1SkillArea").classList.add("hidden");
       $("day1SkillResult").classList.add("hidden");
       $("day1SkillChoices").innerHTML = "";
@@ -659,10 +699,18 @@
         return;
       }
 
-      const meta = ROLE_META[p.role];
+      const shownRole = state.mode === "onenight" ? (state.originalRoles[p.id] || p.role) : p.role;
+      const meta = ROLE_META[shownRole];
       let extra = "";
-      if (meta.wolfTeam) extra += `<div class="muted" style="margin-top:8px;">仲間: ${state.players.filter(x => ROLE_META[x.role].wolfTeam).map(x => x.name).join("、 ")}</div>`;
-      if (p.role === "mason") extra += `<div class="muted" style="margin-top:8px;">共有者: ${state.players.filter(x => x.role === "mason").map(x => x.name).join("、 ")}</div>`;
+      if (meta.wolfTeam) extra += `<div class="muted" style="margin-top:8px;">仲間: ${state.players.filter(x => ROLE_META[state.mode === "onenight" ? (state.originalRoles[x.id] || x.role) : x.role].wolfTeam).map(x => x.name).join("、 ")}</div>`;
+      if (shownRole === "mason") extra += `<div class="muted" style="margin-top:8px;">共有者: ${state.players.filter(x => (state.mode === "onenight" ? (state.originalRoles[x.id] || x.role) : x.role) === "mason").map(x => x.name).join("、 ")}</div>`;
+      if ((meta.wolfTeam || shownRole === "traitor") && state.mode === "onenight") {
+        const orig = (x) => state.originalRoles[x.id] || x.role;
+        const wolves = state.players.filter(x => ROLE_META[orig(x)].wolfTeam).map(x => x.name).join("、 ") || "プレイヤーの中にはいません";
+        const traitors = state.players.filter(x => orig(x) === "traitor").map(x => x.name).join("、 ") || "プレイヤーの中にはいません";
+        extra += `<div class="muted" style="margin-top:8px;">人狼: ${escapeHtml(wolves)}<br>裏切り者: ${escapeHtml(traitors)}</div>`;
+      }
+      if (shownRole === "fanatic" && state.mode === "onenight") extra += `<div class="muted" style="margin-top:8px;">人狼: ${state.players.filter(x => ROLE_META[state.originalRoles[x.id] || x.role].wolfTeam).map(x => x.name).join("、 ") || "プレイヤーの中にはいません"}</div>`;
       $("revealContent").innerHTML = `<div class="role-name ${getTeamClass(meta.team)}">${escapeHtml(meta.label)}</div><p class="role-desc">${escapeHtml(meta.desc)}</p>${extra}`;
       $("toggleRevealBtn").classList.add("hidden");
 
@@ -673,7 +721,9 @@
       }
 
       $("day1SkillArea").classList.remove("hidden");
-      if (p.role === "fox") {
+      if (state.mode === "onenight") {
+        renderOneNightSkill(p, shownRole);
+      } else if (p.role === "fox") {
         $("day1SkillText").textContent = "初日スキル：背徳者にする1人を選んで確定してください。";
         const candidates = state.players.filter(x => x.alive && x.id !== p.id);
         $("day1SkillChoices").innerHTML = candidates.map(c => `<button type="button" class="choice-btn" data-id="${c.id}">${escapeHtml(c.name)}</button>`).join("");
@@ -688,9 +738,65 @@
       }
     }
 
+    function renderOneNightSkill(p, role) {
+      const others = state.players.filter(x => x.id !== p.id);
+      const wolfMates = others.filter(x => ROLE_META[state.originalRoles[x.id] || x.role].wolfTeam);
+      const centerBtns = state.centerRoles.map((r, i) => `<button type="button" class="choice-btn" data-id="center:${i}">中央カード${i + 1}</button>`).join("");
+      const playerBtns = others.map(c => `<button type="button" class="choice-btn" data-id="${c.id}">${escapeHtml(c.name)}</button>`).join("");
+      const infoOnly = (text) => {
+        state.day1DoneIds.push(p.id);
+        $("day1SkillResult").classList.remove("hidden");
+        $("day1SkillResult").textContent = text;
+        startButtonCooldown($("nextRevealBtn"), "次の人へ渡す", 5);
+      };
+      if (role === "wolf_kill" || role === "wolf_nokill") {
+        const traitorMates = others.filter(x => (state.originalRoles[x.id] || x.role) === "traitor");
+        if (wolfMates.length || traitorMates.length) { infoOnly("人狼と裏切り者の仲間を確認しました。"); return; }
+        $("day1SkillText").textContent = "人狼はあなただけです。中央カードを1枚見られます。";
+        $("day1SkillChoices").innerHTML = centerBtns;
+      } else if (role === "seer") {
+        $("day1SkillText").textContent = "占い：プレイヤー1人か中央カード1枚の役職を見られます。";
+        $("day1SkillChoices").innerHTML = playerBtns + centerBtns;
+      } else if (role === "reaper") {
+        $("day1SkillText").textContent = "死神：1人と役職を交換します（相手は気づきません）。交換後の自分の役職が表示されます。";
+        $("day1SkillChoices").innerHTML = playerBtns;
+      } else if (role === "thief") {
+        $("day1SkillText").textContent = "怪盗：1人と役職を交換できます。交換したら新しい役職が表示され、その陣営になります。";
+        $("day1SkillChoices").innerHTML = playerBtns + `<button type="button" class="choice-btn" data-id="__noswap__">交換しない</button>`;
+      } else if (role === "fox") {
+        $("day1SkillText").textContent = "妖狐：1人を背徳者にします（相手の役職が背徳者に変わります）。";
+        $("day1SkillChoices").innerHTML = playerBtns;
+      } else if (role === "cupid") {
+        $("day1SkillText").textContent = "キューピット：恋人にする2人を順に選んでください（2人選ぶと確定できます）。";
+        $("day1SkillChoices").innerHTML = state.players.map(c => `<button type="button" class="choice-btn" data-id="${c.id}">${escapeHtml(c.name)}</button>`).join("");
+        state.day1SelectedIds = [];
+      } else if (role === "traitor") {
+        infoOnly("人狼と裏切り者の仲間を確認しました。"); return;
+      } else if (role === "mason") {
+        infoOnly("共有者仲間を確認しました。"); return;
+      } else if (role === "fanatic") {
+        infoOnly("人狼を確認しました。"); return;
+      } else {
+        infoOnly("夜行動はありません。"); return;
+      }
+      $("confirmDay1SkillBtn").classList.remove("hidden");
+      $("confirmDay1SkillBtn").disabled = true;
+      $("confirmDay1SkillBtn").textContent = "夜行動を確定";
+    }
+
     $("day1SkillChoices").addEventListener("click", (e) => {
       const btn = e.target.closest(".choice-btn");
       if (!btn) return;
+      const actorNow = state.players[state.revealIndex];
+      if (state.mode === "onenight" && (state.originalRoles[actorNow.id] || actorNow.role) === "cupid") {
+        state.day1SelectedIds = state.day1SelectedIds || [];
+        const idx = state.day1SelectedIds.indexOf(btn.dataset.id);
+        if (idx >= 0) state.day1SelectedIds.splice(idx, 1);
+        else if (state.day1SelectedIds.length < 2) state.day1SelectedIds.push(btn.dataset.id);
+        $("day1SkillChoices").querySelectorAll(".choice-btn").forEach(b => b.classList.toggle("selected", state.day1SelectedIds.includes(b.dataset.id)));
+        $("confirmDay1SkillBtn").disabled = state.day1SelectedIds.length !== 2;
+        return;
+      }
       state.day1SelectedId = btn.dataset.id;
       $("day1SkillChoices").querySelectorAll(".choice-btn").forEach(b => b.classList.toggle("selected", b === btn));
       $("confirmDay1SkillBtn").disabled = false;
@@ -698,6 +804,7 @@
 
     $("confirmDay1SkillBtn").addEventListener("click", () => {
       const actor = state.players[state.revealIndex];
+      if (state.mode === "onenight") { confirmOneNightSkill(actor); return; }
       const target = state.players.find(p => p.id === state.day1SelectedId);
       if (!target) return;
       state.immoralTargetId = target.id;
@@ -707,6 +814,45 @@
       $("day1SkillResult").innerHTML = `<span class="pill-fox">${escapeHtml(target.name)}</span> を背徳者に設定しました。`;
       startButtonCooldown($("nextRevealBtn"), "次の人へ渡す", 5);
     });
+
+    function confirmOneNightSkill(actor) {
+      const role = state.originalRoles[actor.id] || actor.role;
+      const sel = state.day1SelectedId;
+      let msg = "";
+      if (role === "cupid") {
+        state.lovers = (state.day1SelectedIds || []).slice();
+        const names = state.lovers.map(id => state.players.find(x => x.id === id)?.name || "");
+        msg = `${names.join(" と ")} を恋人に設定しました。`;
+      } else if (sel === "__noswap__") {
+        msg = "交換しませんでした。あなたは怪盗のままです。";
+      } else if (typeof sel === "string" && sel.startsWith("center:")) {
+        const idx = Number(sel.split(":")[1]);
+        msg = `中央カード${idx + 1}は「${ROLE_META[state.centerRoles[idx]].label}」でした。`;
+      } else {
+        const target = state.players.find(p => p.id === sel);
+        if (!target) return;
+        if (role === "seer") {
+          msg = `${target.name} さんの役職は「${ROLE_META[target.role].label}」でした。`;
+        } else if (role === "reaper") {
+          const tmp = actor.role; actor.role = target.role; target.role = tmp;
+          actor.hasKill = actor.role === "wolf_kill"; target.hasKill = target.role === "wolf_kill";
+          msg = `${target.name} さんと役職を交換しました。あなたの新しい役職は「${ROLE_META[actor.role].label}」です。`;
+        } else if (role === "thief") {
+          const tmp = actor.role; actor.role = target.role; target.role = tmp;
+          actor.hasKill = actor.role === "wolf_kill"; target.hasKill = target.role === "wolf_kill";
+          msg = `${target.name} さんと役職を交換しました。あなたの新しい役職は「${ROLE_META[actor.role].label}」です。`;
+        } else if (role === "fox") {
+          target.role = "immoral"; target.hasKill = false;
+          msg = `${target.name} さんを背徳者にしました。`;
+        }
+      }
+      state.day1DoneIds.push(actor.id);
+      $("confirmDay1SkillBtn").classList.add("hidden");
+      $("day1SkillChoices").innerHTML = "";
+      $("day1SkillResult").classList.remove("hidden");
+      $("day1SkillResult").textContent = msg;
+      startButtonCooldown($("nextRevealBtn"), "次の人へ渡す", 5);
+    }
 
     $("toggleRevealBtn").addEventListener("click", () => {
       state.revealShown = !state.revealShown;
@@ -726,6 +872,12 @@
 
     function finishDay1AndStartDay() {
       clearCooldown();
+      if (state.mode === "onenight") {
+        startDayPhase("夜が明けました。誰も死んでいません。議論して、人狼だと思う人を1人処刑しましょう。人狼が中央カードだけだと思う場合は「誰も処刑しない」を選んでください。");
+        $("dayHeading").textContent = "ワンナイト人狼 昼フェーズ（議論）";
+        updateBadge("ワンナイト 昼");
+        return;
+      }
       if (state.immoralTargetId) {
         const t = state.players.find(p => p.id === state.immoralTargetId && p.alive);
         if (t) {
@@ -908,7 +1060,8 @@
       $("voteHeading").textContent = `${voter.name} さんの投票`;
       $("voteInstruction").textContent = "処刑したいプレイヤーを1人選んでください。";
       const targets = state.players.filter(p => p.alive && p.id !== voter.id);
-      $("voteChoices").innerHTML = targets.map(t => `<button type="button" class="choice-btn" data-id="${t.id}">${escapeHtml(t.name)}</button>`).join("");
+      $("voteChoices").innerHTML = targets.map(t => `<button type="button" class="choice-btn" data-id="${t.id}">${escapeHtml(t.name)}</button>`).join("")
+        + (state.mode === "onenight" ? `<button type="button" class="choice-btn" data-id="__none__">誰も処刑しない</button>` : "");
     }
 
     $("voteChoices").addEventListener("click", (e) => {
@@ -937,6 +1090,7 @@
 
     function tallyVotes() {
       clearCooldown();
+      if (state.mode === "onenight") { tallyOneNightVotes(); return; }
       const counts = {};
       Object.values(state.votes).forEach(id => { counts[id] = (counts[id] || 0) + 1; });
       let topId = null, topCount = 0, tie = false;
@@ -956,6 +1110,27 @@
       if (checkVictory({ executedTeruteruId })) return;
       state.day++;
       startNightPhase();
+    }
+
+    function tallyOneNightVotes() {
+      const counts = {};
+      Object.values(state.votes).forEach(id => { counts[id] = (counts[id] || 0) + 1; });
+      const max = Math.max(...Object.values(counts));
+      const topIds = Object.keys(counts).filter(id => counts[id] === max);
+      const executed = topIds.filter(id => id !== "__none__").map(id => state.players.find(p => p.id === id)).filter(Boolean);
+      const noneTop = topIds.includes("__none__");
+      const wolvesInPlay = state.players.filter(p => ROLE_META[p.role].isWolfRole);
+      const centerText = state.centerRoles.map(r => ROLE_META[r].label).join("、");
+      executed.forEach(p => { p.alive = false; });
+      const execText = executed.length ? `処刑されたのは ${executed.map(p => `${p.name}（${ROLE_META[p.role].label}）`).join("、")} です。` : "誰も処刑されませんでした。";
+      let winner, summary;
+      const teru = executed.find(p => p.role === "teruteru");
+      if (teru) { winner = "teru"; summary = `${execText} てるてるの単独勝利！ 中央カード: ${centerText}`; }
+      else if (executed.some(p => ROLE_META[p.role].isWolfRole)) { winner = "village"; summary = `${execText} 人狼を処刑できたので村人陣営の勝利！ 中央カード: ${centerText}`; }
+      else if (!wolvesInPlay.length && noneTop && !executed.length) { winner = "village"; summary = `${execText} 人狼は中央カードにいたので村人陣営の勝利！ 中央カード: ${centerText}`; }
+      else { winner = "wolf"; summary = `${execText} 人狼を処刑できなかったので人狼陣営の勝利！ 中央カード: ${centerText}`; }
+      addLog(summary);
+      showEnd(winner, summary);
     }
 
     function checkVictory({ executedTeruteruId }) {
